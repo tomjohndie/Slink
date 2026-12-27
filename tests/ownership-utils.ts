@@ -1,4 +1,5 @@
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
+
 import { fetch as workerFetch } from './utils'
 
 export const TEST_ACCESS_ISSUER = 'https://sink-test.cloudflareaccess.com'
@@ -15,17 +16,18 @@ async function getPrivateKey(): Promise<CryptoKey> {
   privateKeyPromise ??= (async () => {
     const keyPair = await generateKeyPair('RS256', { extractable: true })
     const publicJwk = await exportJWK(keyPair.publicKey)
-    jwksBodyPromise = Promise.resolve(JSON.stringify({
-      keys: [{ ...publicJwk, alg: 'RS256', kid: keyId, use: 'sig' }],
-    }))
+    jwksBodyPromise = Promise.resolve(
+      JSON.stringify({
+        keys: [{ ...publicJwk, alg: 'RS256', kid: keyId, use: 'sig' }],
+      }),
+    )
     return keyPair.privateKey
   })()
   return privateKeyPromise
 }
 
 function installFetchInterceptor(): void {
-  if (originalFetch)
-    return
+  if (originalFetch) return
   originalFetch = globalThis.fetch
   globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : input.toString()
@@ -41,18 +43,20 @@ function installFetchInterceptor(): void {
 }
 
 export function restoreAccessFetchInterceptor(): void {
-  if (!originalFetch)
-    return
+  if (!originalFetch) return
   globalThis.fetch = originalFetch
   originalFetch = undefined
 }
 
 /** Builds a signed Cloudflare Access JWT for the given email, verifiable against the mocked JWKS endpoint. */
-export async function createAccessUserToken(email: string, userID = `access-${email}`): Promise<string> {
+export async function createAccessUserToken(
+  email: string,
+  userID = `access-${email}`,
+): Promise<string> {
   await getPrivateKey()
   installFetchInterceptor()
   const now = Math.floor(Date.now() / 1000)
-  return await new SignJWT({ type: 'app', sub: userID, email })
+  return new SignJWT({ type: 'app', sub: userID, email })
     .setProtectedHeader({ alg: 'RS256', kid: keyId })
     .setIssuedAt(now)
     .setNotBefore(now)
@@ -63,14 +67,17 @@ export async function createAccessUserToken(email: string, userID = `access-${em
 }
 
 /** Sends a request authenticated as the given Access user email (non-admin unless it matches NUXT_ADMIN_EMAILS). */
-export async function fetchAsUser(path: string, email: string, options?: RequestInit): Promise<Response> {
+export async function fetchAsUser(
+  path: string,
+  email: string,
+  options?: RequestInit,
+): Promise<Response> {
   const token = await createAccessUserToken(email)
+  const headers = new Headers(options?.headers)
+  headers.set('Cf-Access-Jwt-Assertion', token)
   return workerFetch(path, {
     ...options,
-    headers: {
-      ...options?.headers,
-      'Cf-Access-Jwt-Assertion': token,
-    },
+    headers,
   })
 }
 
